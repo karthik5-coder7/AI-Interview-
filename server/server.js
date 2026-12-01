@@ -66,6 +66,11 @@ const MODEL_PREFERENCE = [
   'openai/gpt-oss-120b',
 ];
 
+/*
+ * Models that cannot answer interview questions. Listing the key's models
+ * includes speech, translation and embedding endpoints, so they are dropped
+ * before anything is chosen.
+ */
 const NON_CHAT_HINTS = [
   'embed',
   'rerank',
@@ -76,7 +81,66 @@ const NON_CHAT_HINTS = [
   'diffusion',
   'safety',
   'retriever',
+  'translate',
+  'asr',
+  'tts',
+  'parakeet',
+  'riva',
+  'whisper',
+  'ocr',
+  'deplot',
+  'neva',
+  'vision',
+  'vlm',
+  'clip',
+  'barcode',
+  'sentiment',
+  'topic',
 ];
+
+/*
+ * General purpose chat families, used to rank whatever the key can use so a
+ * specialised endpoint is never picked over a real chat model.
+ */
+const CHAT_FAMILY_HINTS = [
+  'llama',
+  'nemotron',
+  'mistral',
+  'mixtral',
+  'qwen',
+  'gemma',
+  'phi-',
+  'deepseek',
+  'granite',
+  'gpt-oss',
+  'command',
+  'jamba',
+  'olmo',
+  'seallm',
+  'bielik',
+  'solar',
+  'minitron',
+];
+
+function modelScore(id) {
+  const lower = id.toLowerCase();
+
+  let score = 0;
+
+  if (CHAT_FAMILY_HINTS.some(hint => lower.includes(hint))) {
+    score += 100;
+  }
+
+  if (lower.includes('instruct') || lower.includes('-it') || lower.includes('chat')) {
+    score += 20;
+  }
+
+  if (lower.includes('code')) {
+    score += 5;
+  }
+
+  return score;
+}
 
 let modelState = null;
 
@@ -131,15 +195,11 @@ async function resolveModels() {
 
     const preferred = MODEL_PREFERENCE.filter(id => ids.includes(id));
 
-    const rest = ids.filter(id => !preferred.includes(id));
+    const rest = ids
+      .filter(id => !preferred.includes(id))
+      .sort((a, b) => modelScore(b) - modelScore(a) || a.localeCompare(b));
 
-    const chatLike = rest.filter(id => /instruct|chat/i.test(id));
-
-    const ordered = [
-      ...preferred,
-      ...chatLike,
-      ...rest.filter(id => !chatLike.includes(id)),
-    ];
+    const ordered = [...preferred, ...rest];
 
     if (!ordered.length) {
       throw new Error('No chat model is available for this key.');
@@ -670,6 +730,23 @@ app.get('/warmup', (req, res) => {
     model: currentModel(),
     availableModels: modelState?.list?.length || 0,
   });
+});
+
+/*
+ * The chat models this deployment can use, in the order they would be
+ * tried. Handy for checking which model is actually being used and for
+ * pinning one with the NVIDIA_MODEL environment variable.
+ */
+app.get('/models', async (req, res) => {
+  try {
+    requireKey();
+
+    const state = await resolveModels();
+
+    res.json({ active: currentModel(), models: state.list });
+  } catch (error) {
+    res.status(500).json({ error: error?.message || 'Failed to list models' });
+  }
 });
 
 /* =================================
