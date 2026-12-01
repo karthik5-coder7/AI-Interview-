@@ -39,7 +39,177 @@ const NVIDIA_URL =
   process.env.NVIDIA_URL ||
   'https://integrate.api.nvidia.com/v1/chat/completions';
 
-const MODEL = 'openai/gpt-oss-20b';
+const NVIDIA_MODELS_URL =
+  process.env.NVIDIA_MODELS_URL ||
+  'https://integrate.api.nvidia.com/v1/models';
+
+/*
+ * MODEL CHOICE
+ *
+ * NVIDIA retires models regularly, and a retired model fails every single
+ * request with a "reached its end of life" error. So instead of hardcoding
+ * an id that will eventually die, we ask the API which models this key can
+ * actually use and pick the best available one.
+ *
+ * Set NVIDIA_MODEL to force a specific model.
+ */
+
+const MODEL_OVERRIDE = process.env.NVIDIA_MODEL || '';
+
+const MODEL_PREFERENCE = [
+  'meta/llama-3.3-70b-instruct',
+  'nvidia/llama-3.3-nemotron-super-49b-v1',
+  'meta/llama-3.1-70b-instruct',
+  'meta/llama-3.1-8b-instruct',
+  'qwen/qwen2.5-7b-instruct',
+  'mistralai/mistral-7b-instruct-v0.3',
+  'openai/gpt-oss-120b',
+];
+
+const NON_CHAT_HINTS = [
+  'embed',
+  'rerank',
+  'guard',
+  'cosmos',
+  'esm',
+  'molmim',
+  'diffusion',
+  'safety',
+  'retriever',
+];
+
+let modelState = null;
+
+function requireKey() {
+  if (!process.env.NVIDIA_API_KEY) {
+    throw new Error('NVIDIA API key is not configured.');
+  }
+}
+
+function currentModel() {
+  return modelState?.active || MODEL_OVERRIDE || 'resolving';
+}
+
+function isModelUnavailable(error) {
+  const message = String(error?.message || '').toLowerCase();
+
+  return (
+    error?.status === 404 ||
+    message.includes('end of life') ||
+    message.includes('no longer available') ||
+    message.includes('not found') ||
+    message.includes('unknown model') ||
+    message.includes('invalid model') ||
+    message.includes('does not exist')
+  );
+}
+
+async function resolveModels() {
+  if (MODEL_OVERRIDE) {
+    modelState = { active: MODEL_OVERRIDE, list: [MODEL_OVERRIDE] };
+
+    return modelState;
+  }
+
+  if (modelState) {
+    return modelState;
+  }
+
+  try {
+    const response = await fetch(NVIDIA_MODELS_URL, {
+      headers: {
+        Authorization: `Bearer ${process.env.NVIDIA_API_KEY}`,
+      },
+    });
+
+    const data = await response.json().catch(() => null);
+
+    const ids = (data?.data || [])
+      .map(model => model?.id)
+      .filter(Boolean)
+      .filter(id => !NON_CHAT_HINTS.some(hint => id.toLowerCase().includes(hint)));
+
+    const preferred = MODEL_PREFERENCE.filter(id => ids.includes(id));
+
+    const rest = ids.filter(id => !preferred.includes(id));
+
+    const chatLike = rest.filter(id => /instruct|chat/i.test(id));
+
+    const ordered = [
+      ...preferred,
+      ...chatLike,
+      ...rest.filter(id => !chatLike.includes(id)),
+    ];
+
+    if (!ordered.length) {
+      throw new Error('No chat model is available for this key.');
+    }
+
+    modelState = { active: ordered[0], list: ordered };
+
+    console.log(
+      `[models] using ${modelState.active} (${ordered.length} available)`,
+    );
+  } catch (error) {
+    console.error('[models] discovery failed:', error?.message || error);
+
+    /*
+     * Discovery is only an optimisation. Fall back to the preference
+     * list so a temporary listing failure cannot break the app.
+     */
+    modelState = { active: '', list: MODEL_PREFERENCE };
+  }
+
+  return modelState;
+}
+
+/*
+ * Runs the request against the active model, moving to the next one when a
+ * model has been retired.
+ */
+async function withModelFallback(callModel) {
+  const state = await resolveModels();
+
+  const order = [state.active, ...state.list.filter(id => id !== state.active)]
+    .filter(Boolean)
+    .slice(0, 4);
+
+  let lastError;
+
+  for (const model of order) {
+    try {
+      const value = await callModel(model);
+
+      state.active = model;
+
+      return value;
+    } catch (error) {
+      lastError = error;
+
+      if (!isModelUnavailable(error)) {
+        throw error;
+      }
+
+      console.warn(`[models] ${model} unavailable, trying next`);
+    }
+  }
+
+  throw lastError || new Error('No AI model is available for this key.');
+}
+
+async function askNvidia(prompt, options = {}) {
+  requireKey();
+
+  return withModelFallback(model => callNvidia(model, prompt, options));
+}
+
+async function askNvidiaStream(prompt, options, onDelta) {
+  requireKey();
+
+  return withModelFallback(model =>
+    callNvidiaStream(model, prompt, options, onDelta),
+  );
+}
 
 /*
  * How long we wait for the AI before giving up.
@@ -117,11 +287,7 @@ function dedupe(key, factory) {
    NVIDIA AI FUNCTION
 ================================= */
 
-async function askNvidia(prompt, options = {}) {
-  if (!process.env.NVIDIA_API_KEY) {
-    throw new Error('NVIDIA API key is not configured.');
-  }
-
+async function callNvidia(model, prompt, options = {}) {
   const { maxTokens = 700, temperature = 0.2 } = options;
 
   const controller = new AbortController();
@@ -139,7 +305,7 @@ async function askNvidia(prompt, options = {}) {
       },
 
       body: JSON.stringify({
-        model: MODEL,
+        model,
 
         messages: [
           {
@@ -158,12 +324,16 @@ async function askNvidia(prompt, options = {}) {
     if (!response.ok) {
       console.error('NVIDIA API error:', JSON.stringify(data, null, 2));
 
-      throw new Error(
+      const apiError = new Error(
         data?.error?.message ||
           data?.message ||
           data?.detail ||
           'NVIDIA API request failed',
       );
+
+      apiError.status = response.status;
+
+      throw apiError;
     }
 
     const answer = data?.choices?.[0]?.message?.content;
@@ -175,7 +345,7 @@ async function askNvidia(prompt, options = {}) {
      */
     if (!answer || !answer.trim()) {
       if (maxTokens < 2000) {
-        return askNvidia(prompt, {
+        return callNvidia(model, prompt, {
           ...options,
           maxTokens: maxTokens * 2,
         });
@@ -376,11 +546,7 @@ function writeEvent(res, event) {
    NVIDIA STREAMING FUNCTION
 ================================= */
 
-async function askNvidiaStream(prompt, options, onDelta) {
-  if (!process.env.NVIDIA_API_KEY) {
-    throw new Error('NVIDIA API key is not configured.');
-  }
-
+async function callNvidiaStream(model, prompt, options, onDelta) {
   const { maxTokens = 700, temperature = 0.2 } = options;
 
   const controller = new AbortController();
@@ -402,7 +568,7 @@ async function askNvidiaStream(prompt, options, onDelta) {
       },
 
       body: JSON.stringify({
-        model: MODEL,
+        model,
         messages: [
           {
             role: 'user',
@@ -490,7 +656,7 @@ app.get('/', (req, res) => {
   res.json({
     status: 'success',
     message: 'AI Interview backend is running!',
-    model: MODEL,
+    model: currentModel(),
   });
 });
 
@@ -499,7 +665,11 @@ app.get('/', (req, res) => {
  * is awake before the first real request (cold starts are slow).
  */
 app.get('/warmup', (req, res) => {
-  res.json({ status: 'awake', model: MODEL });
+  res.json({
+    status: 'awake',
+    model: currentModel(),
+    availableModels: modelState?.list?.length || 0,
+  });
 });
 
 /* =================================
@@ -869,4 +1039,9 @@ const PORT = process.env.PORT || 5000;
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`Backend server running on port ${PORT}`);
+
+  // Resolve the model now so the first real request does not pay for it.
+  if (process.env.NVIDIA_API_KEY) {
+    resolveModels().catch(() => {});
+  }
 });
