@@ -13,7 +13,15 @@ import {
 
 import { API_URL, streamNdjson } from '../api';
 
-import { glass, gradientSurface, gradients, shadows, webOnly } from '../ui/premium';
+import {
+  GlassHeader,
+  glass,
+  gradientSurface,
+  gradients,
+  isWeb,
+  shadows,
+  webOnly,
+} from '../ui/premium';
 
 /* ==========================================================
    REVIEW TEXT PARSING
@@ -500,7 +508,11 @@ export default function ResultScreen({ route, navigation }) {
 
     return (
       <View style={styles.page}>
-        <ResultHeader navigation={navigation} />
+        <GlassHeader
+          title="Result"
+          maxWidth={950}
+          onBack={() => navigation.goBack()}
+        />
 
         <View style={styles.loadingContainer}>
           <Animated.View
@@ -593,7 +605,11 @@ export default function ResultScreen({ route, navigation }) {
   if (error) {
     return (
       <View style={styles.page}>
-        <ResultHeader navigation={navigation} />
+        <GlassHeader
+          title="Result"
+          maxWidth={950}
+          onBack={() => navigation.goBack()}
+        />
 
         <View style={styles.errorContainer}>
           <View style={styles.errorCircle}>
@@ -819,7 +835,11 @@ export default function ResultScreen({ route, navigation }) {
 
   return (
     <View style={styles.page}>
-      <ResultHeader navigation={navigation} />
+      <GlassHeader
+        title="Result"
+        maxWidth={950}
+        onBack={() => navigation.goBack()}
+      />
 
       {Platform.OS === 'web' ? (
         <View style={styles.webScroll}>
@@ -836,25 +856,6 @@ export default function ResultScreen({ route, navigation }) {
           {resultContent}
         </ScrollView>
       )}
-    </View>
-  );
-}
-
-// ============================================================
-// RESULT HEADER
-// ============================================================
-
-function ResultHeader({ navigation }) {
-  return (
-    <View style={styles.header}>
-      <TouchableOpacity
-        style={styles.backButton}
-        onPress={() => navigation.goBack()}
-      >
-        <Text style={styles.backText}>‹</Text>
-      </TouchableOpacity>
-
-      <Text style={styles.headerTitle}>Result</Text>
     </View>
   );
 }
@@ -901,41 +902,6 @@ const styles = StyleSheet.create({
   },
 
   // ==========================================================
-  // HEADER
-  // ==========================================================
-
-  header: {
-    height: 58,
-    borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255, 255, 255, 0.9)',
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 18,
-
-    ...glass('rgba(255, 255, 255, 0.72)'),
-  },
-
-  backButton: {
-    width: 40,
-    height: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 4,
-  },
-
-  backText: {
-    fontSize: 34,
-    lineHeight: 36,
-    color: '#111827',
-  },
-
-  headerTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: '#111827',
-  },
-
-  // ==========================================================
   // SCROLL
   // ==========================================================
 
@@ -946,7 +912,7 @@ const styles = StyleSheet.create({
   webScroll: {
     flex: 1,
     minHeight: 0,
-    height: 'calc(100vh - 58px)',
+    height: '100vh',
     overflowY: 'auto',
     overflowX: 'hidden',
   },
@@ -956,13 +922,14 @@ const styles = StyleSheet.create({
     maxWidth: 950,
     alignSelf: 'center',
     paddingHorizontal: 20,
-    paddingTop: 24,
+    // The frosted header floats over the top on web, so the cards start below it.
+    paddingTop: isWeb ? 58 + 24 : 24,
     paddingBottom: 40,
   },
 
   contentCompact: {
     paddingHorizontal: 14,
-    paddingTop: 16,
+    paddingTop: isWeb ? 58 + 16 : 16,
   },
 
   // ==========================================================

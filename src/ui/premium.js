@@ -1,5 +1,13 @@
 import React, { useRef, useState } from 'react';
-import { Animated, Easing, Platform, Pressable, StyleSheet } from 'react-native';
+import {
+  Animated,
+  Easing,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 
 /*
  * =========================================================
@@ -134,10 +142,108 @@ export function PremiumPressable({ style, children, disabled, ...rest }) {
   );
 }
 
+/*
+ * =========================================================
+ * GLASS HEADER
+ *
+ * One frosted bar shared by the inner screens. On web it is
+ * fixed over the page so the cards scroll underneath it and the
+ * blur has real content to soften; on native it stays in flow
+ * below the platform header.
+ * =========================================================
+ */
+
+export function GlassHeader({ title, onBack, maxWidth = 1000 }) {
+  return (
+    <View style={styles.header}>
+      <View style={[styles.headerInner, { maxWidth }]}>
+        {onBack ? (
+          <Pressable
+            onPress={onBack}
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
+            style={({ hovered, pressed }) => [
+              styles.headerBack,
+              hovered && isWeb && styles.headerBackHovered,
+              pressed && styles.headerBackPressed,
+            ]}
+          >
+            <Text style={styles.headerBackIcon}>‹</Text>
+          </Pressable>
+        ) : null}
+
+        <Text style={styles.headerTitle}>{title}</Text>
+      </View>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   hovered: {
     ...webOnly({
       boxShadow: shadows.lift,
     }),
+  },
+
+  header: {
+    height: 58,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255, 255, 255, 0.72)',
+
+    ...glass('rgba(255, 255, 255, 0.45)'),
+
+    ...webOnly({
+      position: 'fixed',
+      top: 0,
+      left: 0,
+      right: 0,
+      zIndex: 30,
+      /* A little more blur than the cards so scrolling content melts into it. */
+      backdropFilter: 'blur(24px) saturate(180%)',
+      WebkitBackdropFilter: 'blur(24px) saturate(180%)',
+      boxShadow: '0 16px 36px -28px rgba(15, 23, 42, 0.55)',
+    }),
+  },
+
+  headerInner: {
+    width: '100%',
+    height: '100%',
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 20,
+  },
+
+  headerBack: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginRight: 4,
+  },
+
+  headerBackHovered: {
+    ...webOnly({
+      backgroundColor: 'rgba(79, 70, 229, 0.12)',
+    }),
+  },
+
+  headerBackPressed: {
+    backgroundColor: 'rgba(79, 70, 229, 0.2)',
+  },
+
+  headerBackIcon: {
+    fontSize: 30,
+    lineHeight: 32,
+    marginTop: -2,
+    color: palette.ink,
+  },
+
+  headerTitle: {
+    fontSize: 17,
+    fontWeight: '700',
+    letterSpacing: 0.2,
+    color: palette.ink,
   },
 });

@@ -18,10 +18,12 @@ import {
 import { API_URL, streamNdjson } from '../api';
 
 import {
+  GlassHeader,
   PremiumPressable,
   glass,
   gradientSurface,
   gradients,
+  isWeb,
   shadows,
   webOnly,
 } from '../ui/premium';
@@ -625,6 +627,10 @@ export default function InterviewScreen({ route, navigation }) {
 
   return (
     <View style={styles.page}>
+      {isWeb ? (
+        <GlassHeader title="Interview" onBack={() => navigation.goBack()} />
+      ) : null}
+
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
@@ -862,7 +868,7 @@ const styles = StyleSheet.create({
 
     ...(Platform.OS === 'web'
       ? {
-          minHeight: 'calc(100vh - 60px)',
+          minHeight: '100vh',
         }
       : {}),
   },
@@ -874,6 +880,9 @@ const styles = StyleSheet.create({
   scrollContent: {
     flexGrow: 1,
     paddingBottom: 40,
+
+    /* Room for the frosted header floating over the content on web. */
+    ...webOnly({ paddingTop: 58 }),
   },
 
   container: {
