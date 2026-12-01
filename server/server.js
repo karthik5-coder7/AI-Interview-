@@ -165,9 +165,9 @@ function modelScore(id) {
 
 const PROBE_TIMEOUT_MS = Number(process.env.AI_PROBE_TIMEOUT_MS) || 8000;
 
-const PROBE_CANDIDATES = 4;
+const PROBE_CANDIDATES = 6;
 
-async function probeModel(model) {
+async function probeModel(model, options = {}) {
   const controller = new AbortController();
 
   const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
@@ -184,9 +184,18 @@ async function probeModel(model) {
 
       body: JSON.stringify({
         model,
-        messages: [{ role: 'user', content: 'Reply with the single word OK.' }],
+        messages: [
+          {
+            role: 'user',
+            content: 'In one short sentence, what is a Java interface?',
+          },
+        ],
         temperature: 0,
-        max_tokens: 24,
+        max_tokens: 120,
+
+        ...(options.skipThoughtKwargs
+          ? {}
+          : { chat_template_kwargs: NO_THINKING }),
       }),
     });
 
@@ -196,9 +205,22 @@ async function probeModel(model) {
 
     const data = await response.json().catch(() => null);
 
-    const content = data?.choices?.[0]?.message?.content;
+    const message = data?.choices?.[0]?.message;
 
-    return typeof content === 'string' && content.trim().length > 0;
+    const content = message?.content;
+
+    const reasoning = message?.reasoning_content;
+
+    /*
+     * A model only passes if it answers directly: real text in content and
+     * nothing spent on reasoning. A model that thinks first is far too slow
+     * to sit in front of every interview question.
+     */
+    return (
+      typeof content === 'string' &&
+      content.trim().length > 0 &&
+      !(typeof reasoning === 'string' && reasoning.trim().length > 0)
+    );
   } catch (error) {
     return false;
   } finally {
@@ -331,6 +353,12 @@ async function withModelFallback(callModel) {
 
       console.warn(`[models] ${model} unavailable, trying next`);
     }
+  }
+
+  if (String(lastError?.message || '').includes('no answer')) {
+    throw new Error(
+      'No suitable AI model is available for this key right now.',
+    );
   }
 
   throw lastError || new Error('No AI model is available for this key.');
@@ -504,10 +532,12 @@ async function callNvidia(model, prompt, options = {}) {
     const message = data?.choices?.[0]?.message;
 
     /*
-     * Fall back to the reasoning channel: a model that only filled that one
-     * still produced usable text, which is better than failing outright.
+     * Only the answer channel is usable. reasoning_content is the model
+     * thinking out loud ("The user wants me to..."), which must never be
+     * shown as an interview question, so an empty answer counts as a
+     * failure and the next model is tried.
      */
-    const answer = message?.content || message?.reasoning_content;
+    const answer = message?.content;
 
     /*
      * The model is a reasoning model. When the budget is too small it
@@ -812,7 +842,8 @@ async function callNvidiaStream(model, prompt, options, onDelta) {
 
         const choiceDelta = parsed?.choices?.[0]?.delta;
 
-        const delta = choiceDelta?.content || choiceDelta?.reasoning_content;
+        /* Reasoning is the model thinking out loud: never show it. */
+        const delta = choiceDelta?.content;
 
         if (delta) {
           full += delta;
