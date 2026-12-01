@@ -1,15 +1,26 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
   TextInput,
-  TouchableOpacity,
   ScrollView,
   StyleSheet,
   Platform,
+  Animated,
+  Easing,
 } from 'react-native';
 
 import { warmUp } from '../api';
+
+import {
+  PremiumPressable,
+  glass,
+  gradientSurface,
+  gradientText,
+  gradients,
+  shadows,
+  webOnly,
+} from '../ui/premium';
 
 const categories = [
   'Java',
@@ -60,6 +71,21 @@ export default function HomeScreen({ navigation }) {
     // The warmup is only a nudge; real requests handle their own errors.
     warmUp();
   }, []);
+
+  /*
+   * Reveal the page instead of snapping it in, so the first paint
+   * reads as a deliberate entrance.
+   */
+  const reveal = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    Animated.timing(reveal, {
+      toValue: 1,
+      duration: 520,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    }).start();
+  }, [reveal]);
 
   const selectCategory = category => {
     setSelectedCategory(category);
@@ -125,7 +151,22 @@ export default function HomeScreen({ navigation }) {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={true}
       >
-        <View style={styles.container}>
+        <Animated.View
+          style={[
+            styles.container,
+            {
+              opacity: reveal,
+              transform: [
+                {
+                  translateY: reveal.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [16, 0],
+                  }),
+                },
+              ],
+            },
+          ]}
+        >
           {/* ================================
               HEADER
           ================================= */}
@@ -148,14 +189,13 @@ export default function HomeScreen({ navigation }) {
               const selected = selectedCategory === category;
 
               return (
-                <TouchableOpacity
+                <PremiumPressable
                   key={category}
                   style={[
                     styles.categoryButton,
                     selected && styles.categoryButtonSelected,
                   ]}
                   onPress={() => selectCategory(category)}
-                  activeOpacity={0.8}
                 >
                   <Text
                     style={[
@@ -165,7 +205,7 @@ export default function HomeScreen({ navigation }) {
                   >
                     {category}
                   </Text>
-                </TouchableOpacity>
+                </PremiumPressable>
               );
             })}
           </View>
@@ -211,14 +251,13 @@ export default function HomeScreen({ navigation }) {
                   'Cyber Security',
                   'System Design',
                 ].map(topic => (
-                  <TouchableOpacity
+                  <PremiumPressable
                     key={topic}
                     style={styles.exampleChip}
                     onPress={() => setCustomTopic(topic)}
-                    activeOpacity={0.8}
                   >
                     <Text style={styles.exampleChipText}>{topic}</Text>
-                  </TouchableOpacity>
+                  </PremiumPressable>
                 ))}
               </View>
             </View>
@@ -239,14 +278,13 @@ export default function HomeScreen({ navigation }) {
                   const selected = selectedDifficulty === difficulty.name;
 
                   return (
-                    <TouchableOpacity
+                    <PremiumPressable
                       key={difficulty.name}
                       style={[
                         styles.difficultyCard,
                         selected && styles.difficultyCardSelected,
                       ]}
                       onPress={() => selectDifficulty(difficulty.name)}
-                      activeOpacity={0.8}
                     >
                       <View
                         style={[
@@ -271,7 +309,7 @@ export default function HomeScreen({ navigation }) {
                           {difficulty.description}
                         </Text>
                       </View>
-                    </TouchableOpacity>
+                    </PremiumPressable>
                   );
                 })}
               </View>
@@ -332,22 +370,22 @@ export default function HomeScreen({ navigation }) {
                 </Text>
               ) : null}
 
-              <TouchableOpacity
+              <PremiumPressable
                 style={[
                   styles.startButton,
+                  canStart && styles.startButtonActive,
                   !canStart && styles.startButtonDisabled,
                 ]}
                 onPress={startInterview}
                 disabled={!canStart}
-                activeOpacity={0.8}
               >
                 <Text style={styles.startButtonText}>Start AI Interview</Text>
-              </TouchableOpacity>
+              </PremiumPressable>
             </View>
           ) : null}
 
           <View style={styles.bottomSpace} />
-        </View>
+        </Animated.View>
       </ScrollView>
     </View>
   );
@@ -356,7 +394,7 @@ export default function HomeScreen({ navigation }) {
 const styles = StyleSheet.create({
   page: {
     flex: 1,
-    backgroundColor: '#ffffff',
+    backgroundColor: Platform.OS === 'web' ? 'transparent' : '#ffffff',
 
     ...(Platform.OS === 'web'
       ? {
@@ -387,18 +425,21 @@ const styles = StyleSheet.create({
   ================================= */
 
   title: {
-    fontSize: 46,
+    fontSize: 48,
     fontWeight: '800',
     color: '#111827',
-    marginBottom: 12,
+    letterSpacing: -1.4,
+    marginBottom: 14,
+
+    ...gradientText(gradients.hero),
   },
 
   subtitle: {
     fontSize: 18,
-    lineHeight: 28,
-    color: '#64748b',
+    lineHeight: 29,
+    color: '#55657d',
     marginBottom: 48,
-    maxWidth: 850,
+    maxWidth: 760,
   },
 
   /* ================================
@@ -409,6 +450,7 @@ const styles = StyleSheet.create({
     fontSize: 25,
     fontWeight: '800',
     color: '#111827',
+    letterSpacing: -0.4,
     marginBottom: 22,
   },
 
@@ -425,26 +467,31 @@ const styles = StyleSheet.create({
   categoryButton: {
     minHeight: 68,
     borderWidth: 1,
-    borderColor: '#cbd5e1',
-    borderRadius: 14,
+    borderColor: 'rgba(255, 255, 255, 0.92)',
+    borderRadius: 18,
     paddingHorizontal: 24,
     paddingVertical: 18,
     justifyContent: 'center',
     alignItems: 'center',
     marginRight: 12,
     marginBottom: 12,
-    backgroundColor: '#ffffff',
+
+    ...glass(),
   },
 
   categoryButtonSelected: {
-    backgroundColor: '#2563eb',
-    borderColor: '#2563eb',
+    backgroundColor: '#4f46e5',
+    borderColor: 'transparent',
+
+    ...gradientSurface(gradients.brand),
+    ...webOnly({ boxShadow: shadows.glow }),
   },
 
   categoryButtonText: {
     fontSize: 16,
     fontWeight: '700',
-    color: '#24416d',
+    color: '#26405f',
+    letterSpacing: 0.1,
   },
 
   categoryButtonTextSelected: {
@@ -459,10 +506,11 @@ const styles = StyleSheet.create({
     marginTop: 20,
     marginBottom: 25,
     padding: 25,
-    backgroundColor: '#f8fafc',
     borderWidth: 1,
-    borderColor: '#dbe4ef',
-    borderRadius: 16,
+    borderColor: 'rgba(255, 255, 255, 0.9)',
+    borderRadius: 20,
+
+    ...glass('rgba(255, 255, 255, 0.66)'),
   },
 
   customDescription: {
@@ -478,11 +526,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#cbd5e1',
-    borderRadius: 12,
-    backgroundColor: '#ffffff',
+    borderColor: 'rgba(148, 163, 184, 0.34)',
+    borderRadius: 14,
+    backgroundColor: 'rgba(255, 255, 255, 0.94)',
     paddingHorizontal: 16,
     marginBottom: 18,
+
+    ...webOnly({ boxShadow: '0 10px 30px -22px rgba(15, 23, 42, 0.45)' }),
   },
 
   searchIcon: {
@@ -511,14 +561,16 @@ const styles = StyleSheet.create({
   },
 
   exampleChip: {
-    backgroundColor: '#ffffff',
+    backgroundColor: 'rgba(255, 255, 255, 0.82)',
     borderWidth: 1,
-    borderColor: '#cbd5e1',
+    borderColor: 'rgba(79, 70, 229, 0.22)',
     borderRadius: 20,
     paddingHorizontal: 14,
     paddingVertical: 9,
     marginRight: 8,
     marginBottom: 8,
+
+    ...webOnly({ boxShadow: '0 8px 24px -20px rgba(15, 23, 42, 0.55)' }),
   },
 
   exampleChipText: {
@@ -544,19 +596,22 @@ const styles = StyleSheet.create({
     minHeight: 90,
     width: '100%',
     borderWidth: 1,
-    borderColor: '#cbd5e1',
-    borderRadius: 14,
+    borderColor: 'rgba(255, 255, 255, 0.92)',
+    borderRadius: 18,
     paddingHorizontal: 20,
     paddingVertical: 17,
     flexDirection: 'row',
     alignItems: 'center',
     marginBottom: 12,
-    backgroundColor: '#ffffff',
+
+    ...glass(),
   },
 
   difficultyCardSelected: {
-    borderColor: '#2563eb',
-    backgroundColor: '#eff6ff',
+    borderColor: 'rgba(79, 70, 229, 0.5)',
+    backgroundColor: 'rgba(238, 242, 255, 0.92)',
+
+    ...webOnly({ boxShadow: shadows.softGlow }),
   },
 
   radioOuter: {
@@ -609,10 +664,11 @@ const styles = StyleSheet.create({
   summaryBox: {
     marginTop: 20,
     padding: 22,
-    borderRadius: 14,
-    backgroundColor: '#f8fafc',
+    borderRadius: 20,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: 'rgba(255, 255, 255, 0.9)',
+
+    ...glass(),
   },
 
   summaryTitle: {
@@ -647,13 +703,14 @@ const styles = StyleSheet.create({
   infoBox: {
     marginTop: 20,
     minHeight: 72,
-    borderRadius: 14,
-    backgroundColor: '#f8fafc',
+    borderRadius: 20,
     borderWidth: 1,
-    borderColor: '#e2e8f0',
+    borderColor: 'rgba(255, 255, 255, 0.9)',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 20,
+
+    ...glass('rgba(255, 255, 255, 0.6)'),
   },
 
   infoText: {
@@ -679,22 +736,28 @@ const styles = StyleSheet.create({
 
   startButton: {
     width: '100%',
-    minHeight: 64,
-    borderRadius: 12,
-    backgroundColor: '#111827',
+    minHeight: 66,
+    borderRadius: 16,
+    backgroundColor: '#4f46e5',
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 20,
   },
 
+  startButtonActive: {
+    ...gradientSurface(gradients.brand),
+    ...webOnly({ boxShadow: shadows.glow }),
+  },
+
   startButtonDisabled: {
-    backgroundColor: '#cbd5e1',
+    backgroundColor: 'rgba(148, 163, 184, 0.45)',
   },
 
   startButtonText: {
     color: '#ffffff',
     fontSize: 18,
     fontWeight: '800',
+    letterSpacing: 0.3,
   },
 
   bottomSpace: {

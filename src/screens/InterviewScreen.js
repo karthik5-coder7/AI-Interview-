@@ -16,6 +16,15 @@ import {
 
 import { API_URL, streamNdjson } from '../api';
 
+import {
+  PremiumPressable,
+  glass,
+  gradientSurface,
+  gradients,
+  shadows,
+  webOnly,
+} from '../ui/premium';
+
 /* =========================================================
    CLEAN AI TEXT
 ========================================================= */
@@ -678,13 +687,12 @@ export default function InterviewScreen({ route, navigation }) {
                   {error || 'Question could not be generated.'}
                 </Text>
 
-                <TouchableOpacity
-                  style={styles.primaryButton}
+                <PremiumPressable
+                  style={[styles.primaryButton, styles.primaryButtonActive]}
                   onPress={generateQuestion}
-                  activeOpacity={0.8}
                 >
                   <Text style={styles.primaryButtonText}>Try Again</Text>
-                </TouchableOpacity>
+                </PremiumPressable>
               </View>
             )}
           </View>
@@ -769,21 +777,21 @@ export default function InterviewScreen({ route, navigation }) {
 
               {/* SHOW CORRECT ANSWER */}
 
-              <TouchableOpacity
+              <PremiumPressable
                 style={[
                   styles.primaryButton,
+                  styles.primaryButtonActive,
                   (!answer.trim() || loadingAnswer) && styles.disabledButton,
                 ]}
                 onPress={showCorrectAnswer}
                 disabled={!answer.trim() || loadingAnswer}
-                activeOpacity={0.8}
               >
                 <Text style={styles.primaryButtonText}>
                   {loadingAnswer
                     ? 'Generating Correct Answer...'
                     : 'Show Correct Answer'}
                 </Text>
-              </TouchableOpacity>
+              </PremiumPressable>
             </View>
           ) : null}
 
@@ -820,15 +828,14 @@ export default function InterviewScreen({ route, navigation }) {
           {/* RESULT */}
 
           {correctAnswer ? (
-            <TouchableOpacity
+            <PremiumPressable
               style={styles.resultButton}
               onPress={showResult}
-              activeOpacity={0.8}
             >
               <Text style={styles.resultButtonText}>
                 View AI Interview Result
               </Text>
-            </TouchableOpacity>
+            </PremiumPressable>
           ) : null}
 
           <View style={styles.bottomSpace} />
@@ -845,7 +852,7 @@ export default function InterviewScreen({ route, navigation }) {
 const styles = StyleSheet.create({
   page: {
     flex: 1,
-    backgroundColor: '#f5f7fb',
+    backgroundColor: Platform.OS === 'web' ? 'transparent' : '#f5f7fb',
 
     ...(Platform.OS === 'web'
       ? {
@@ -914,12 +921,13 @@ const styles = StyleSheet.create({
   },
 
   card: {
-    backgroundColor: '#ffffff',
-    borderRadius: 14,
+    borderRadius: 20,
     borderWidth: 1,
-    borderColor: '#e5e7eb',
+    borderColor: 'rgba(255, 255, 255, 0.9)',
     padding: 22,
     marginBottom: 18,
+
+    ...glass(),
   },
 
   cardTitle: {
@@ -954,13 +962,13 @@ const styles = StyleSheet.create({
   answerInput: {
     minHeight: 220,
     borderWidth: 1,
-    borderColor: '#cbd5e1',
-    borderRadius: 10,
+    borderColor: 'rgba(148, 163, 184, 0.34)',
+    borderRadius: 14,
     padding: 15,
     fontSize: 16,
     lineHeight: 25,
     color: '#111827',
-    backgroundColor: '#ffffff',
+    backgroundColor: 'rgba(255, 255, 255, 0.96)',
     textAlignVertical: 'top',
     marginBottom: 15,
 
@@ -1078,16 +1086,23 @@ const styles = StyleSheet.create({
   primaryButton: {
     width: '100%',
     minHeight: 58,
-    backgroundColor: '#2563eb',
-    borderRadius: 10,
+    backgroundColor: '#4f46e5',
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 15,
     marginTop: 12,
   },
 
+  primaryButtonActive: {
+    ...gradientSurface(gradients.brand),
+    ...webOnly({ boxShadow: shadows.glow }),
+  },
+
   disabledButton: {
-    backgroundColor: '#94a3b8',
+    backgroundColor: 'rgba(148, 163, 184, 0.6)',
+
+    ...webOnly({ backgroundImage: 'none', boxShadow: 'none' }),
   },
 
   primaryButtonText: {
@@ -1098,12 +1113,13 @@ const styles = StyleSheet.create({
   },
 
   correctCard: {
-    backgroundColor: '#f0fdf4',
-    borderRadius: 14,
+    borderRadius: 20,
     borderWidth: 1,
-    borderColor: '#bbf7d0',
+    borderColor: 'rgba(16, 185, 129, 0.28)',
     padding: 22,
     marginBottom: 18,
+
+    ...glass('rgba(236, 253, 245, 0.8)'),
   },
 
   correctHeader: {
@@ -1146,12 +1162,15 @@ const styles = StyleSheet.create({
 
   resultButton: {
     width: '100%',
-    minHeight: 62,
+    minHeight: 64,
     backgroundColor: '#111827',
-    borderRadius: 10,
+    borderRadius: 16,
     alignItems: 'center',
     justifyContent: 'center',
     paddingHorizontal: 15,
+
+    ...gradientSurface(gradients.ink),
+    ...webOnly({ boxShadow: shadows.softGlow }),
   },
 
   resultButtonText: {

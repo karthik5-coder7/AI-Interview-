@@ -3,7 +3,131 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#eef2ff" />
     <title>AI Interview App</title>
+
+    <style>
+      /*
+       * Premium shell styles.
+       *
+       * React Native Web paints an opaque page background per screen, so the
+       * screens keep their own surfaces transparent on web and this layer sits
+       * behind them: a soft layered aurora with a slow drift, crisp type
+       * rendering and slim scrollbars.
+       */
+
+      * {
+        box-sizing: border-box;
+      }
+
+      html {
+        scroll-behavior: smooth;
+      }
+
+      body {
+        margin: 0;
+        min-height: 100vh;
+        color: #0b1220;
+        font-family: 'Inter', 'Segoe UI', -apple-system, BlinkMacSystemFont,
+          Roboto, Helvetica, Arial, sans-serif;
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+        text-rendering: optimizeLegibility;
+        background-color: #eef2ff;
+        background-image: radial-gradient(
+            52rem 34rem at 10% -10%,
+            rgba(79, 70, 229, 0.26),
+            transparent 62%
+          ),
+          radial-gradient(
+            46rem 30rem at 94% 2%,
+            rgba(14, 165, 233, 0.24),
+            transparent 60%
+          ),
+          radial-gradient(
+            42rem 42rem at 50% 110%,
+            rgba(124, 58, 237, 0.2),
+            transparent 62%
+          ),
+          linear-gradient(180deg, #fbfcff 0%, #eef2ff 46%, #f6f3ff 100%);
+        background-attachment: fixed;
+        background-repeat: no-repeat;
+      }
+
+      /* Slow moving light that gives the page depth without distracting. */
+      body::before {
+        content: '';
+        position: fixed;
+        inset: -18vh -8vw;
+        z-index: 0;
+        pointer-events: none;
+        background: radial-gradient(
+            30rem 30rem at 22% 28%,
+            rgba(99, 102, 241, 0.22),
+            transparent 66%
+          ),
+          radial-gradient(
+            26rem 26rem at 76% 66%,
+            rgba(6, 182, 212, 0.18),
+            transparent 66%
+          );
+        animation: aurora-drift 24s ease-in-out infinite alternate;
+        will-change: transform;
+      }
+
+      @keyframes aurora-drift {
+        0% {
+          transform: translate3d(-2%, -1%, 0) scale(1);
+        }
+        50% {
+          transform: translate3d(3%, 2%, 0) scale(1.07);
+        }
+        100% {
+          transform: translate3d(-1%, 3%, 0) scale(1.03);
+        }
+      }
+
+      #root {
+        position: relative;
+        z-index: 1;
+        min-height: 100vh;
+      }
+
+      ::selection {
+        background: rgba(79, 70, 229, 0.22);
+      }
+
+      *::-webkit-scrollbar {
+        width: 10px;
+        height: 10px;
+      }
+
+      *::-webkit-scrollbar-track {
+        background: transparent;
+      }
+
+      *::-webkit-scrollbar-thumb {
+        background: rgba(79, 70, 229, 0.26);
+        border: 2px solid transparent;
+        border-radius: 999px;
+        background-clip: content-box;
+      }
+
+      *::-webkit-scrollbar-thumb:hover {
+        background: rgba(79, 70, 229, 0.42);
+        background-clip: content-box;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        html {
+          scroll-behavior: auto;
+        }
+
+        body::before {
+          animation: none;
+        }
+      }
+    </style>
   </head>
   <body>
     <div id="root"></div>

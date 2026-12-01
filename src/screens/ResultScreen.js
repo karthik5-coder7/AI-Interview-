@@ -12,6 +12,8 @@ import {
 
 import { API_URL, streamNdjson } from '../api';
 
+import { glass, gradientSurface, gradients, shadows, webOnly } from '../ui/premium';
+
 /* ==========================================================
    REVIEW TEXT PARSING
 
@@ -887,7 +889,7 @@ const styles = StyleSheet.create({
   page: {
     flex: 1,
     minHeight: '100vh',
-    backgroundColor: '#f5f7fb',
+    backgroundColor: Platform.OS === 'web' ? 'transparent' : '#f5f7fb',
   },
 
   // ==========================================================
@@ -896,12 +898,13 @@ const styles = StyleSheet.create({
 
   header: {
     height: 58,
-    backgroundColor: '#ffffff',
     borderBottomWidth: 1,
-    borderBottomColor: '#e5e7eb',
+    borderBottomColor: 'rgba(255, 255, 255, 0.9)',
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 18,
+
+    ...glass('rgba(255, 255, 255, 0.72)'),
   },
 
   backButton: {
@@ -974,9 +977,12 @@ const styles = StyleSheet.create({
     width: 76,
     height: 76,
     borderRadius: 38,
-    backgroundColor: '#2563eb',
+    backgroundColor: '#4f46e5',
     alignItems: 'center',
     justifyContent: 'center',
+
+    ...gradientSurface(gradients.brand),
+    ...webOnly({ boxShadow: shadows.glow }),
   },
 
   aiText: {
@@ -1031,7 +1037,9 @@ const styles = StyleSheet.create({
   loadingProgress: {
     height: 7,
     borderRadius: 5,
-    backgroundColor: '#2563eb',
+    backgroundColor: '#4f46e5',
+
+    ...gradientSurface(gradients.mint),
   },
 
   waitText: {
@@ -1089,14 +1097,15 @@ const styles = StyleSheet.create({
   // ==========================================================
 
   completedCard: {
-    backgroundColor: '#ffffff',
     borderWidth: 1,
-    borderColor: '#e5e7eb',
-    borderRadius: 14,
+    borderColor: 'rgba(255, 255, 255, 0.9)',
+    borderRadius: 20,
     padding: 20,
     flexDirection: 'row',
     alignItems: 'center',
     marginBottom: 18,
+
+    ...glass(),
   },
 
   checkCircle: {
@@ -1136,13 +1145,14 @@ const styles = StyleSheet.create({
   // ==========================================================
 
   scoreCard: {
-    backgroundColor: '#ffffff',
     borderWidth: 1,
-    borderColor: '#e5e7eb',
-    borderRadius: 14,
+    borderColor: 'rgba(255, 255, 255, 0.9)',
+    borderRadius: 22,
     padding: 28,
     alignItems: 'center',
     marginBottom: 22,
+
+    ...glass('rgba(255, 255, 255, 0.8)'),
   },
 
   smallLabel: {
@@ -1189,7 +1199,9 @@ const styles = StyleSheet.create({
   progress: {
     height: 10,
     borderRadius: 5,
-    backgroundColor: '#2563eb',
+    backgroundColor: '#4f46e5',
+
+    ...gradientSurface(gradients.brand),
   },
 
   ratingBadge: {
@@ -1211,12 +1223,13 @@ const styles = StyleSheet.create({
   // ==========================================================
 
   card: {
-    backgroundColor: '#ffffff',
     borderWidth: 1,
-    borderColor: '#e5e7eb',
-    borderRadius: 14,
+    borderColor: 'rgba(255, 255, 255, 0.9)',
+    borderRadius: 20,
     padding: 20,
     marginBottom: 18,
+
+    ...glass(),
   },
 
   sectionTitle: {
@@ -1233,10 +1246,10 @@ const styles = StyleSheet.create({
   },
 
   answerBox: {
-    backgroundColor: '#f8fafc',
+    backgroundColor: 'rgba(255, 255, 255, 0.72)',
     borderWidth: 1,
-    borderColor: '#e2e8f0',
-    borderRadius: 10,
+    borderColor: 'rgba(148, 163, 184, 0.28)',
+    borderRadius: 14,
     padding: 16,
   },
 
@@ -1247,10 +1260,10 @@ const styles = StyleSheet.create({
   },
 
   correctAnswerBox: {
-    backgroundColor: '#f0fdf4',
+    backgroundColor: 'rgba(236, 253, 245, 0.82)',
     borderWidth: 1,
-    borderColor: '#bbf7d0',
-    borderRadius: 10,
+    borderColor: 'rgba(16, 185, 129, 0.26)',
+    borderRadius: 14,
     padding: 16,
   },
 
@@ -1273,12 +1286,13 @@ const styles = StyleSheet.create({
   },
 
   reviewCard: {
-    backgroundColor: '#ffffff',
     borderWidth: 1,
-    borderColor: '#e5e7eb',
-    borderRadius: 14,
+    borderColor: 'rgba(255, 255, 255, 0.9)',
+    borderRadius: 20,
     padding: 20,
     marginBottom: 14,
+
+    ...glass(),
   },
 
   reviewIcon: {
@@ -1317,8 +1331,8 @@ const styles = StyleSheet.create({
   topicBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#f8fafc',
-    borderRadius: 9,
+    backgroundColor: 'rgba(255, 255, 255, 0.72)',
+    borderRadius: 12,
     padding: 12,
     marginTop: 8,
   },
@@ -1357,12 +1371,13 @@ const styles = StyleSheet.create({
   // ==========================================================
 
   feedbackCard: {
-    backgroundColor: '#eff6ff',
     borderWidth: 1,
-    borderColor: '#bfdbfe',
-    borderRadius: 14,
+    borderColor: 'rgba(79, 70, 229, 0.24)',
+    borderRadius: 20,
     padding: 20,
     marginBottom: 20,
+
+    ...glass('rgba(238, 242, 255, 0.8)'),
   },
 
   feedbackTitle: {
@@ -1384,12 +1399,15 @@ const styles = StyleSheet.create({
 
   primaryButton: {
     width: '100%',
-    backgroundColor: '#2563eb',
-    borderRadius: 10,
+    backgroundColor: '#4f46e5',
+    borderRadius: 14,
     paddingVertical: 15,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 5,
+
+    ...gradientSurface(gradients.brand),
+    ...webOnly({ boxShadow: shadows.glow }),
   },
 
   primaryButtonText: {
@@ -1400,14 +1418,15 @@ const styles = StyleSheet.create({
 
   secondaryButton: {
     width: '100%',
-    backgroundColor: '#ffffff',
     borderWidth: 1,
-    borderColor: '#2563eb',
-    borderRadius: 10,
+    borderColor: 'rgba(79, 70, 229, 0.42)',
+    borderRadius: 14,
     paddingVertical: 15,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 12,
+
+    ...glass('rgba(255, 255, 255, 0.85)'),
   },
 
   secondaryButtonText: {
