@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -8,6 +8,8 @@ import {
   StyleSheet,
   Platform,
 } from 'react-native';
+
+import { warmUp } from '../api';
 
 const categories = [
   'Java',
@@ -48,6 +50,16 @@ export default function HomeScreen({ navigation }) {
   const [customTopic, setCustomTopic] = useState('');
 
   const isCustomCategory = selectedCategory === 'Other / Custom';
+
+  /*
+   * Wake the backend up while the user is still choosing a category.
+   * Free hosting instances sleep when idle and the first request then
+   * takes much longer, so we pay that cost before they need it.
+   */
+  useEffect(() => {
+    // The warmup is only a nudge; real requests handle their own errors.
+    warmUp();
+  }, []);
 
   const selectCategory = category => {
     setSelectedCategory(category);

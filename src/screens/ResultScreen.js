@@ -10,12 +10,129 @@ import {
   Platform,
 } from 'react-native';
 
-const API_URL =
-  typeof window !== 'undefined' &&
-  window.location.hostname !== 'localhost' &&
-  window.location.hostname !== '127.0.0.1'
-    ? 'https://ai-interview-bhta.onrender.com'
-    : 'http://localhost:5000';
+import { API_URL, streamNdjson } from '../api';
+
+/* ==========================================================
+   REVIEW TEXT PARSING
+
+   The streamed review arrives as "LABEL: value" lines, so the
+   screen can fill in while it is still being written instead of
+   waiting for one complete JSON document.
+========================================================== */
+
+function completeLines(text) {
+  const index = text.lastIndexOf('\n');
+
+  return index === -1 ? '' : text.slice(0, index + 1);
+}
+
+function parseReviewText(text) {
+  const review = {
+    score: 0,
+    rating: '',
+    strengths: [],
+    weaknesses: [],
+    topicsToImprove: [],
+    recommendedTopics: [],
+    feedback: '',
+  };
+
+  const feedbackParts = [];
+
+  let count = 0;
+
+  String(text || '')
+    .split('\n')
+    .forEach(rawLine => {
+      const line = rawLine
+        .replace(/^[\s\-*•]+/, '')
+        .replace(/\s+$/, '')
+        .trim();
+
+      if (!line) {
+        return;
+      }
+
+      const match = line.match(/^([A-Za-z][A-Za-z ]{1,24}):\s*(.*)$/);
+
+      if (!match) {
+        // A wrapped continuation of the feedback sentence.
+        if (feedbackParts.length > 0) {
+          feedbackParts.push(line);
+        }
+
+        return;
+      }
+
+      const label = match[1].trim().toUpperCase().replace(/\s+/g, ' ');
+
+      const value = match[2].trim();
+
+      if (!value) {
+        return;
+      }
+
+      switch (label) {
+        case 'SCORE': {
+          const number = Number(value.replace(/[^0-9.]/g, ''));
+
+          if (Number.isFinite(number)) {
+            review.score = Math.max(0, Math.min(10, number));
+            count += 1;
+          }
+
+          break;
+        }
+
+        case 'RATING':
+          review.rating = value;
+          count += 1;
+          break;
+
+        case 'STRENGTH':
+        case 'STRENGTHS':
+          review.strengths.push(value);
+          count += 1;
+          break;
+
+        case 'WEAKNESS':
+        case 'WEAKNESSES':
+        case 'AREA TO IMPROVE':
+        case 'AREAS TO IMPROVE':
+          review.weaknesses.push(value);
+          count += 1;
+          break;
+
+        case 'TOPIC':
+        case 'TOPICS':
+        case 'TOPIC TO IMPROVE':
+        case 'TOPICS TO IMPROVE':
+          review.topicsToImprove.push(value);
+          count += 1;
+          break;
+
+        case 'RECOMMENDED':
+        case 'RECOMMENDED TOPIC':
+        case 'RECOMMENDED TOPICS':
+          review.recommendedTopics.push(value);
+          count += 1;
+          break;
+
+        case 'FEEDBACK':
+        case 'OVERALL FEEDBACK':
+          feedbackParts.push(value);
+          count += 1;
+          break;
+
+        default:
+          break;
+      }
+    });
+
+  review.feedback = feedbackParts.join(' ').trim();
+
+  return { review, count };
+}
 
 export default function ResultScreen({ route, navigation }) {
   const params = route?.params || {};
@@ -38,12 +155,15 @@ export default function ResultScreen({ route, navigation }) {
     typeof params.correctAnswer === 'string' ? params.correctAnswer : '';
 
   const [loading, setLoading] = useState(true);
+  const [streaming, setStreaming] = useState(false);
   const [review, setReview] = useState(null);
   const [error, setError] = useState('');
 
   // ==========================================================
   // ANIMATION VALUES
   // ==========================================================
+
+  const rawReviewRef = useRef('');
 
   const pulse = useRef(new Animated.Value(1)).current;
   const opacity = useRef(new Animated.Value(0.7)).current;
@@ -72,6 +192,15 @@ export default function ResultScreen({ route, navigation }) {
   // ==========================================================
 
   useEffect(() => {
+    /*
+     * Only animate while the review is loading. The loops are driven on
+     * the JS thread, so leaving them running over the results wastes CPU
+     * and makes the screen feel sluggish.
+     */
+    if (!loading) {
+      return undefined;
+    }
+
     const pulseAnimation = Animated.loop(
       Animated.sequence([
         Animated.timing(pulse, {
@@ -193,7 +322,7 @@ export default function ResultScreen({ route, navigation }) {
       dotAnimation3.stop();
       progressAnimation.stop();
     };
-  }, [pulse, opacity, dot1, dot2, dot3, progress]);
+  }, [loading, pulse, opacity, dot1, dot2, dot3, progress]);
 
   // ==========================================================
   // AI REVIEW
@@ -203,6 +332,9 @@ export default function ResultScreen({ route, navigation }) {
     try {
       setLoading(true);
       setError('');
+      setReview(null);
+      setStreaming(false);
+      rawReviewRef.current = '';
 
       console.log('==============================');
       console.log('REQUESTING AI REVIEW');
@@ -222,80 +354,47 @@ export default function ResultScreen({ route, navigation }) {
         throw new Error('Please provide an answer before viewing the result.');
       }
 
-      const response = await fetch(`${API_URL}/review-answer`, {
-        method: 'POST',
-
-        headers: {
-          'Content-Type': 'application/json',
-        },
-
-        body: JSON.stringify({
+      await streamNdjson(
+        `${API_URL}/review-answer-stream`,
+        {
           category,
           difficulty,
           customTopic,
           question,
           candidateAnswer,
           correctAnswer,
-        }),
-      });
+        },
+        (_delta, fullText) => {
+          rawReviewRef.current = fullText;
 
-      console.log('Review HTTP status:', response.status);
+          // Only complete lines are parsed, so nothing appears twice.
+          const parsed = parseReviewText(completeLines(fullText));
 
-      const responseText = await response.text();
-
-      console.log('Review raw response:', responseText);
-
-      let data;
-
-      try {
-        data = JSON.parse(responseText);
-      } catch (jsonError) {
-        console.error('JSON PARSE ERROR:', jsonError);
-
-        throw new Error('Backend returned invalid JSON.');
-      }
-
-      if (!response.ok) {
-        throw new Error(
-          data?.error || data?.message || `Backend error: ${response.status}`,
-        );
-      }
-
-      let result = data?.review || data;
-
-      // Sometimes the AI/backend may return
-      // the review as a JSON string.
-
-      if (
-        result &&
-        typeof result === 'object' &&
-        typeof result.answer === 'string' &&
-        result.score === undefined
-      ) {
-        try {
-          const parsedAnswer = JSON.parse(result.answer);
-
-          if (parsedAnswer && typeof parsedAnswer === 'object') {
-            result = parsedAnswer;
+          if (parsed.count > 0) {
+            // Show the review while the AI is still writing it.
+            setReview(parsed.review);
+            setStreaming(true);
+            setLoading(false);
           }
-        } catch {
-          // Keep original result.
-        }
-      }
+        },
+      );
 
-      if (!result || typeof result !== 'object') {
+      const finalReview = parseReviewText(rawReviewRef.current).review;
+
+      if (!finalReview.rating && !finalReview.feedback) {
         throw new Error('Invalid review data received from AI.');
       }
 
-      console.log('FINAL REVIEW DATA:', result);
+      console.log('FINAL REVIEW DATA:', finalReview);
 
-      setReview(result);
+      setReview(finalReview);
     } catch (err) {
       console.error('RESULT SCREEN ERROR:', err);
 
       setError(err?.message || 'Unable to analyze your answer.');
     } finally {
       setLoading(false);
+      setStreaming(false);
     }
   }, [
     category,
@@ -608,6 +707,7 @@ export default function ResultScreen({ route, navigation }) {
         title="Strengths"
         items={strengths}
         empty="No specific strengths were identified."
+        streaming={streaming}
         cleanText={cleanText}
       />
 
@@ -618,6 +718,7 @@ export default function ResultScreen({ route, navigation }) {
         title="Areas to Improve"
         items={weaknesses}
         empty="No major weaknesses were identified."
+        streaming={streaming}
         cleanText={cleanText}
       />
 
@@ -640,7 +741,9 @@ export default function ResultScreen({ route, navigation }) {
           ))
         ) : (
           <Text style={styles.emptyText}>
-            Continue practicing the current topic.
+            {streaming
+              ? 'Writing...'
+              : 'Continue practicing the current topic.'}
           </Text>
         )}
       </View>
@@ -652,6 +755,7 @@ export default function ResultScreen({ route, navigation }) {
         title="Recommended Topics"
         items={recommendedTopics}
         empty={`Keep practicing ${category} interview questions.`}
+        streaming={streaming}
         cleanText={cleanText}
       />
 
@@ -660,7 +764,11 @@ export default function ResultScreen({ route, navigation }) {
       <View style={styles.feedbackCard}>
         <Text style={styles.feedbackTitle}>AI Feedback</Text>
 
-        <Text style={styles.feedbackText}>{cleanText(getFeedback())}</Text>
+        <Text style={styles.feedbackText}>
+          {streaming && !review?.feedback
+            ? 'Writing feedback...'
+            : cleanText(getFeedback())}
+        </Text>
       </View>
 
       {/* PRACTICE AGAIN */}
@@ -745,7 +853,7 @@ function ResultHeader({ navigation }) {
 // REVIEW CARD
 // ============================================================
 
-function ReviewCard({ icon, title, items, empty, cleanText }) {
+function ReviewCard({ icon, title, items, empty, streaming, cleanText }) {
   return (
     <View style={styles.reviewCard}>
       <Text style={styles.reviewIcon}>{icon}</Text>
@@ -761,7 +869,7 @@ function ReviewCard({ icon, title, items, empty, cleanText }) {
           </View>
         ))
       ) : (
-        <Text style={styles.emptyText}>{empty}</Text>
+        <Text style={styles.emptyText}>{streaming ? 'Writing...' : empty}</Text>
       )}
     </View>
   );

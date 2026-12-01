@@ -14,12 +14,7 @@ import {
    CONFIG
 ========================================================= */
 
-const API_URL =
-  typeof window !== 'undefined' &&
-  window.location.hostname !== 'localhost' &&
-  window.location.hostname !== '127.0.0.1'
-    ? 'https://ai-interview-bhta.onrender.com'
-    : 'http://localhost:5000';
+import { API_URL, streamNdjson } from '../api';
 
 /* =========================================================
    CLEAN AI TEXT
@@ -41,6 +36,54 @@ function cleanMarkdown(text) {
     .replace(/^\s*[-*+]\s+/gm, '- ')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+/* =========================================================
+   CORRECT ANSWER REQUEST
+   Kept outside the component so it can be prefetched while the
+   candidate is still typing instead of after they click.
+========================================================= */
+
+async function requestCorrectAnswer({
+  category,
+  difficulty,
+  customTopic,
+  question,
+}) {
+  const response = await fetch(`${API_URL}/generate-correct-answer`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      category,
+      difficulty,
+      customTopic,
+      question,
+    }),
+  });
+
+  const text = await response.text();
+
+  let data;
+
+  try {
+    data = JSON.parse(text);
+  } catch (e) {
+    throw new Error('Backend returned invalid JSON.');
+  }
+
+  if (!response.ok) {
+    throw new Error(data?.error || `Server error ${response.status}`);
+  }
+
+  const idealAnswer = data?.answer || data?.correctAnswer || '';
+
+  if (!idealAnswer) {
+    throw new Error('AI did not return the correct answer.');
+  }
+
+  return cleanMarkdown(idealAnswer);
 }
 
 /* =========================================================
@@ -93,6 +136,42 @@ export default function InterviewScreen({ route, navigation }) {
 
   const recognitionRef = useRef(null);
   const answerBeforeSpeechRef = useRef('');
+  const prefetchedAnswerRef = useRef(null);
+
+  /* =======================================================
+     PREFETCH CORRECT ANSWER
+     Starts as soon as the question arrives, so the
+     "Show Correct Answer" click is instant.
+  ======================================================= */
+
+  const prefetchCorrectAnswer = useCallback(
+    questionText => {
+      if (!questionText) {
+        return null;
+      }
+
+      const cached = prefetchedAnswerRef.current;
+
+      if (cached && cached.question === questionText) {
+        return cached.promise;
+      }
+
+      const promise = requestCorrectAnswer({
+        category,
+        difficulty,
+        customTopic,
+        question: questionText,
+      });
+
+      // Avoid an unhandled rejection if the result is never awaited.
+      promise.catch(() => {});
+
+      prefetchedAnswerRef.current = { question: questionText, promise };
+
+      return promise;
+    },
+    [category, difficulty, customTopic],
+  );
 
   /* =======================================================
      CHECK VOICE SUPPORT
@@ -134,39 +213,37 @@ export default function InterviewScreen({ route, navigation }) {
     setQuestion('');
     setCorrectAnswer('');
     setAnswer('');
+    prefetchedAnswerRef.current = null;
 
     try {
-      const response = await fetch(`${API_URL}/generate-question`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
+      let streamed = '';
+
+      await streamNdjson(
+        `${API_URL}/generate-question-stream`,
+        { category, difficulty, customTopic },
+        (_delta, fullText) => {
+          streamed = fullText;
+
+          const partial = cleanMarkdown(fullText);
+
+          if (partial) {
+            // Show the question while the AI is still writing it.
+            setQuestion(partial);
+            setLoadingQuestion(false);
+          }
         },
-        body: JSON.stringify({
-          category,
-          difficulty,
-          customTopic,
-        }),
-      });
+      );
 
-      const text = await response.text();
+      const cleanQuestion = cleanMarkdown(streamed);
 
-      let data;
-
-      try {
-        data = JSON.parse(text);
-      } catch (e) {
-        throw new Error('Backend returned invalid JSON.');
-      }
-
-      if (!response.ok) {
-        throw new Error(data?.error || `Server error ${response.status}`);
-      }
-
-      if (!data?.question) {
+      if (!cleanQuestion) {
         throw new Error('AI did not return a question.');
       }
 
-      setQuestion(cleanMarkdown(data.question));
+      setQuestion(cleanQuestion);
+
+      // The answer is generated in the background from here on.
+      prefetchCorrectAnswer(cleanQuestion);
     } catch (err) {
       console.error('QUESTION GENERATION ERROR:', err);
 
@@ -174,7 +251,7 @@ export default function InterviewScreen({ route, navigation }) {
     } finally {
       setLoadingQuestion(false);
     }
-  }, [category, difficulty, customTopic]);
+  }, [category, difficulty, customTopic, prefetchCorrectAnswer]);
 
   /* =======================================================
      GENERATE QUESTION ON SCREEN LOAD
@@ -405,44 +482,55 @@ export default function InterviewScreen({ route, navigation }) {
 
     setLoadingAnswer(true);
     setError('');
+    setCorrectAnswer('');
 
     try {
-      const response = await fetch(`${API_URL}/generate-correct-answer`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
+      const cached = prefetchedAnswerRef.current;
+
+      const prefetched =
+        cached && cached.question === question ? cached.promise : null;
+
+      if (prefetched) {
+        try {
+          // Usually already finished, so this resolves immediately.
+          setCorrectAnswer(await prefetched);
+
+          return;
+        } catch (e) {
+          // Fall back to streaming below.
+          prefetchedAnswerRef.current = null;
+        }
+      }
+
+      let streamed = '';
+
+      await streamNdjson(
+        `${API_URL}/generate-correct-answer-stream`,
+        { category, difficulty, customTopic, question },
+        (_delta, fullText) => {
+          streamed = fullText;
+
+          const partial = cleanMarkdown(fullText);
+
+          if (partial) {
+            // Show the answer while the AI is still writing it.
+            setCorrectAnswer(partial);
+          }
         },
-        body: JSON.stringify({
-          category,
-          difficulty,
-          customTopic,
-          question,
-        }),
-      });
+      );
 
-      const text = await response.text();
+      const finalAnswer = cleanMarkdown(streamed);
 
-      let data;
-
-      try {
-        data = JSON.parse(text);
-      } catch (e) {
-        throw new Error('Backend returned invalid JSON.');
-      }
-
-      if (!response.ok) {
-        throw new Error(data?.error || `Server error ${response.status}`);
-      }
-
-      const idealAnswer = data?.answer || data?.correctAnswer || '';
-
-      if (!idealAnswer) {
+      if (!finalAnswer) {
         throw new Error('AI did not return the correct answer.');
       }
 
-      setCorrectAnswer(cleanMarkdown(idealAnswer));
+      setCorrectAnswer(finalAnswer);
     } catch (err) {
       console.error('CORRECT ANSWER ERROR:', err);
+
+      // Drop the failed prefetch so the button can try again.
+      prefetchedAnswerRef.current = null;
 
       setError(err?.message || 'Failed to generate correct answer.');
     } finally {

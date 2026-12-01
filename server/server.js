@@ -2,6 +2,7 @@ const express = require('express');
 const cors = require('cors');
 const dotenv = require('dotenv');
 const path = require('path');
+const { TextDecoder } = require('util');
 
 /* =================================
    ENVIRONMENT CONFIGURATION
@@ -24,6 +25,7 @@ app.use(
     origin: '*',
     methods: ['GET', 'POST', 'OPTIONS'],
     allowedHeaders: ['Content-Type', 'Authorization'],
+    maxAge: 86400,
   }),
 );
 
@@ -33,87 +35,199 @@ app.use(express.json({ limit: '1mb' }));
    NVIDIA CONFIGURATION
 ================================= */
 
-const NVIDIA_URL = 'https://integrate.api.nvidia.com/v1/chat/completions';
+const NVIDIA_URL =
+  process.env.NVIDIA_URL ||
+  'https://integrate.api.nvidia.com/v1/chat/completions';
 
 const MODEL = 'openai/gpt-oss-20b';
+
+/*
+ * How long we wait for the AI before giving up.
+ * Without this a stalled request can hang for a very long time.
+ */
+const AI_TIMEOUT_MS = Number(process.env.AI_TIMEOUT_MS) || 25000;
+
+/*
+ * Streaming replies take longer than a single blocking reply because
+ * the model writes the whole answer out, so they get their own limit.
+ */
+const AI_STREAM_TIMEOUT_MS = Number(process.env.AI_STREAM_TIMEOUT_MS) || 60000;
+
+/* =================================
+   SMALL IN-MEMORY CACHE
+================================= */
+
+const CACHE_LIMIT = 300;
+
+const CACHE_TTL_MS = 30 * 60 * 1000;
+
+const answerCache = new Map();
+
+const inFlight = new Map();
+
+function readCache(key) {
+  const entry = answerCache.get(key);
+
+  if (!entry) {
+    return undefined;
+  }
+
+  if (Date.now() - entry.time > CACHE_TTL_MS) {
+    answerCache.delete(key);
+
+    return undefined;
+  }
+
+  return entry.value;
+}
+
+function writeCache(key, value) {
+  if (answerCache.size >= CACHE_LIMIT) {
+    const oldest = answerCache.keys().next().value;
+
+    if (oldest !== undefined) {
+      answerCache.delete(oldest);
+    }
+  }
+
+  answerCache.set(key, { value, time: Date.now() });
+}
+
+/*
+ * If the same request is already running, share it instead of
+ * sending a duplicate call to the AI.
+ */
+function dedupe(key, factory) {
+  const running = inFlight.get(key);
+
+  if (running) {
+    return running;
+  }
+
+  const promise = factory().finally(() => {
+    inFlight.delete(key);
+  });
+
+  inFlight.set(key, promise);
+
+  return promise;
+}
 
 /* =================================
    NVIDIA AI FUNCTION
 ================================= */
 
-async function askNvidia(prompt) {
+async function askNvidia(prompt, options = {}) {
   if (!process.env.NVIDIA_API_KEY) {
     throw new Error('NVIDIA API key is not configured.');
   }
 
-  const response = await fetch(NVIDIA_URL, {
-    method: 'POST',
+  const { maxTokens = 700, temperature = 0.2 } = options;
 
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${process.env.NVIDIA_API_KEY}`,
-    },
+  const controller = new AbortController();
 
-    body: JSON.stringify({
-      model: MODEL,
+  const timer = setTimeout(() => controller.abort(), AI_TIMEOUT_MS);
 
-      messages: [
-        {
-          role: 'user',
-          content: prompt,
-        },
-      ],
+  try {
+    const response = await fetch(NVIDIA_URL, {
+      method: 'POST',
+      signal: controller.signal,
 
-      temperature: 0.2,
-      max_tokens: 1200,
-    }),
-  });
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${process.env.NVIDIA_API_KEY}`,
+      },
 
-  const data = await response.json();
+      body: JSON.stringify({
+        model: MODEL,
 
-  console.log('NVIDIA API status:', response.status);
+        messages: [
+          {
+            role: 'user',
+            content: prompt,
+          },
+        ],
 
-  if (!response.ok) {
-    console.error('NVIDIA API error:', JSON.stringify(data, null, 2));
+        temperature,
+        max_tokens: maxTokens,
+      }),
+    });
 
-    throw new Error(
-      data?.error?.message ||
-        data?.message ||
-        data?.detail ||
-        'NVIDIA API request failed',
-    );
+    const data = await response.json();
+
+    if (!response.ok) {
+      console.error('NVIDIA API error:', JSON.stringify(data, null, 2));
+
+      throw new Error(
+        data?.error?.message ||
+          data?.message ||
+          data?.detail ||
+          'NVIDIA API request failed',
+      );
+    }
+
+    const answer = data?.choices?.[0]?.message?.content;
+
+    /*
+     * The model is a reasoning model. When the budget is too small it
+     * can be spent entirely on reasoning and return no answer at all.
+     * Retry once with more room instead of failing the request.
+     */
+    if (!answer || !answer.trim()) {
+      if (maxTokens < 2000) {
+        return askNvidia(prompt, {
+          ...options,
+          maxTokens: maxTokens * 2,
+        });
+      }
+
+      throw new Error('NVIDIA returned no answer.');
+    }
+
+    return answer;
+  } catch (error) {
+    if (error?.name === 'AbortError') {
+      throw new Error('The AI took too long to respond. Please try again.');
+    }
+
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/*
+ * The AI is told to return JSON, but it sometimes wraps it in text,
+ * fences or a short sentence. Pull the object out instead of failing.
+ */
+function extractJson(text) {
+  const cleaned = String(text)
+    .replace(/```json/gi, '')
+    .replace(/```/g, '')
+    .trim();
+
+  try {
+    return JSON.parse(cleaned);
+  } catch (e) {
+    // Fall through and try to find the object.
   }
 
-  const answer = data?.choices?.[0]?.message?.content;
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
 
-  if (!answer) {
-    throw new Error('NVIDIA returned no answer.');
+  if (start !== -1 && end > start) {
+    return JSON.parse(cleaned.slice(start, end + 1));
   }
 
-  return answer;
+  throw new Error('AI did not return valid JSON.');
 }
 
 /* =================================
-   HEALTH CHECK
+   PROMPTS
 ================================= */
 
-app.get('/', (req, res) => {
-  res.json({
-    status: 'success',
-    message: 'AI Interview backend is running!',
-    model: MODEL,
-  });
-});
-
-/* =================================
-   GENERATE QUESTION
-================================= */
-
-app.post('/generate-question', async (req, res) => {
-  try {
-    const { category, difficulty, customTopic } = req.body;
-
-    const prompt = `
+function questionPrompt({ category, difficulty, customTopic }) {
+  return `
 You are an expert technical interviewer.
 
 Generate ONE interview question.
@@ -132,41 +246,19 @@ Rules:
 - Do not use ## or ###.
 - Do not use **.
 - Do not use code fences.
+- Start your reply with the question itself, without any introduction.
 
 Return only the question.
 `;
+}
 
-    const question = await askNvidia(prompt);
-
-    res.json({
-      question: question.trim(),
-    });
-  } catch (error) {
-    console.error('GENERATE QUESTION ERROR:', error);
-
-    res.status(500).json({
-      error: error?.message || 'Failed to generate question',
-    });
-  }
-});
-
-/* =================================
-   GENERATE CORRECT ANSWER
-================================= */
-
-app.post('/generate-correct-answer', async (req, res) => {
-  try {
-    const { category, difficulty, customTopic, question } = req.body;
-
-    console.log('Correct answer requested for:', question);
-
-    if (!question || !question.trim()) {
-      return res.status(400).json({
-        error: 'Question is required',
-      });
-    }
-
-    const prompt = `
+function correctAnswerPrompt({
+  category,
+  difficulty,
+  customTopic,
+  question,
+}) {
+  return `
 You are an expert technical interviewer.
 
 Generate the correct and ideal answer for this interview question.
@@ -187,16 +279,314 @@ Requirements:
 - Do not use ## or ###.
 - Do not use **.
 - Do not use code fences.
+- Start your reply with the answer itself, without any introduction.
 - Return only the answer.
 `;
+}
 
-    const answer = await askNvidia(prompt);
+/*
+ * The streamed review uses one labelled line per fact so the screen can
+ * fill in while the model is still writing.
+ */
+function reviewLinesPrompt({
+  category,
+  difficulty,
+  customTopic,
+  question,
+  candidateAnswer,
+  correctAnswer,
+}) {
+  return `
+You are an expert technical interviewer.
+
+Evaluate the candidate's answer.
+
+Category: ${category || 'General'}
+Difficulty: ${difficulty || 'Medium'}
+Custom Topic: ${customTopic || 'None'}
+
+Question:
+${question}
+
+Candidate Answer:
+${candidateAnswer}
+
+Ideal Answer:
+${correctAnswer || 'Not provided'}
+
+Reply using ONLY these lines, one per line, and nothing else:
+
+SCORE: <number from 0 to 10>
+RATING: <short rating such as Excellent, Good or Needs Improvement>
+STRENGTH: <one specific strength>
+STRENGTH: <one specific strength>
+WEAKNESS: <one specific weakness>
+WEAKNESS: <one specific weakness>
+TOPIC: <one topic to improve>
+RECOMMENDED: <one recommended topic to practise>
+FEEDBACK: <two or three sentences of feedback>
+
+Rules:
+- Put SCORE on the first line.
+- Write at least two STRENGTH lines and two WEAKNESS lines.
+- Every line must start with its label followed by a colon.
+- Do not use Markdown, bullets, numbering or code fences.
+- Write nothing before the first line or after the last line.
+- Keep every value short so the reply stays fast.
+`;
+}
+
+function answerCacheKey({ question, category, difficulty, customTopic }) {
+  return JSON.stringify([
+    'correct-answer',
+    String(question || '').trim(),
+    category || 'General',
+    difficulty || 'Medium',
+    customTopic || '',
+  ]);
+}
+
+/* =================================
+   STREAMING HELPERS
+================================= */
+
+function openStream(res) {
+  res.status(200);
+
+  res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+
+  // Stop proxies from buffering the stream until it finishes.
+  res.setHeader('X-Accel-Buffering', 'no');
+
+  if (typeof res.flushHeaders === 'function') {
+    res.flushHeaders();
+  }
+}
+
+function writeEvent(res, event) {
+  if (res.writableEnded) {
+    return;
+  }
+
+  res.write(`${JSON.stringify(event)}\n`);
+}
+
+/* =================================
+   NVIDIA STREAMING FUNCTION
+================================= */
+
+async function askNvidiaStream(prompt, options, onDelta) {
+  if (!process.env.NVIDIA_API_KEY) {
+    throw new Error('NVIDIA API key is not configured.');
+  }
+
+  const { maxTokens = 700, temperature = 0.2 } = options;
+
+  const controller = new AbortController();
+
+  const timer = setTimeout(() => controller.abort(), AI_STREAM_TIMEOUT_MS);
+
+  const decoder = new TextDecoder();
+
+  let full = '';
+
+  try {
+    const response = await fetch(NVIDIA_URL, {
+      method: 'POST',
+      signal: controller.signal,
+
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${process.env.NVIDIA_API_KEY}`,
+      },
+
+      body: JSON.stringify({
+        model: MODEL,
+        messages: [
+          {
+            role: 'user',
+            content: prompt,
+          },
+        ],
+        temperature,
+        max_tokens: maxTokens,
+        stream: true,
+      }),
+    });
+
+    if (!response.ok || !response.body) {
+      const data = await response.json().catch(() => null);
+
+      throw new Error(
+        data?.error?.message ||
+          data?.message ||
+          data?.detail ||
+          `NVIDIA API request failed (${response.status})`,
+      );
+    }
+
+    let buffer = '';
+
+    for await (const chunk of response.body) {
+      buffer += decoder.decode(chunk, { stream: true });
+
+      let newline;
+
+      while ((newline = buffer.indexOf('\n')) !== -1) {
+        const line = buffer.slice(0, newline).trim();
+
+        buffer = buffer.slice(newline + 1);
+
+        if (!line.startsWith('data:')) {
+          continue;
+        }
+
+        const payload = line.slice(5).trim();
+
+        if (!payload || payload === '[DONE]') {
+          continue;
+        }
+
+        let parsed;
+
+        try {
+          parsed = JSON.parse(payload);
+        } catch (e) {
+          continue;
+        }
+
+        const delta = parsed?.choices?.[0]?.delta?.content;
+
+        if (delta) {
+          full += delta;
+
+          onDelta(delta);
+        }
+      }
+    }
+
+    if (!full.trim()) {
+      throw new Error('NVIDIA returned no answer.');
+    }
+
+    return full;
+  } catch (error) {
+    if (error?.name === 'AbortError') {
+      throw new Error('The AI took too long to respond. Please try again.');
+    }
+
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/* =================================
+   HEALTH CHECK
+================================= */
+
+app.get('/', (req, res) => {
+  res.json({
+    status: 'success',
+    message: 'AI Interview backend is running!',
+    model: MODEL,
+  });
+});
+
+/*
+ * The frontend calls this when it opens so the free hosting instance
+ * is awake before the first real request (cold starts are slow).
+ */
+app.get('/warmup', (req, res) => {
+  res.json({ status: 'awake', model: MODEL });
+});
+
+/* =================================
+   GENERATE QUESTION
+================================= */
+
+app.post('/generate-question', async (req, res) => {
+  const startedAt = Date.now();
+
+  try {
+    const { category, difficulty, customTopic } = req.body || {};
+
+    const prompt = questionPrompt({ category, difficulty, customTopic });
+
+    /*
+     * A question is short, so a small budget finishes much faster
+     * than the generic 1200 used before.
+     */
+    const question = await askNvidia(prompt, { maxTokens: 400 });
+
+    console.log(`[generate-question] ${Date.now() - startedAt}ms`);
 
     res.json({
-      answer: answer.trim(),
+      question: question.trim(),
     });
   } catch (error) {
-    console.error('GENERATE CORRECT ANSWER ERROR:', error);
+    console.error('GENERATE QUESTION ERROR:', error?.message || error);
+
+    res.status(500).json({
+      error: error?.message || 'Failed to generate question',
+    });
+  }
+});
+
+/* =================================
+   GENERATE CORRECT ANSWER
+================================= */
+
+app.post('/generate-correct-answer', async (req, res) => {
+  const startedAt = Date.now();
+
+  try {
+    const { category, difficulty, customTopic, question } = req.body || {};
+
+    if (!question || !question.trim()) {
+      return res.status(400).json({
+        error: 'Question is required',
+      });
+    }
+
+    const cacheKey = answerCacheKey({
+      question,
+      category,
+      difficulty,
+      customTopic,
+    });
+
+    const cached = readCache(cacheKey);
+
+    if (cached) {
+      console.log(`[generate-correct-answer] cache hit ${Date.now() - startedAt}ms`);
+
+      return res.json({ answer: cached, cached: true });
+    }
+
+    const prompt = correctAnswerPrompt({
+      category,
+      difficulty,
+      customTopic,
+      question,
+    });
+
+    const answer = await dedupe(cacheKey, () =>
+      askNvidia(prompt, { maxTokens: 900 }),
+    );
+
+    const trimmed = answer.trim();
+
+    writeCache(cacheKey, trimmed);
+
+    console.log(`[generate-correct-answer] ${Date.now() - startedAt}ms`);
+
+    res.json({
+      answer: trimmed,
+    });
+  } catch (error) {
+    console.error('GENERATE CORRECT ANSWER ERROR:', error?.message || error);
 
     res.status(500).json({
       error: error?.message || 'Failed to generate correct answer',
@@ -209,6 +599,8 @@ Requirements:
 ================================= */
 
 app.post('/review-answer', async (req, res) => {
+  const startedAt = Date.now();
+
   try {
     const {
       category,
@@ -217,7 +609,7 @@ app.post('/review-answer', async (req, res) => {
       question,
       candidateAnswer,
       correctAnswer,
-    } = req.body;
+    } = req.body || {};
 
     if (!question || !candidateAnswer) {
       return res.status(400).json({
@@ -267,27 +659,205 @@ Rules:
 - feedback must be a useful interview feedback message.
 - Do not use Markdown.
 - Do not use code fences.
+- Keep every field short so the response stays fast.
 - Return valid JSON only.
 `;
 
-    const rawAnswer = await askNvidia(prompt);
+    let review;
 
-    const cleaned = rawAnswer
-      .replace(/```json/gi, '')
-      .replace(/```/g, '')
-      .trim();
+    try {
+      const rawAnswer = await askNvidia(prompt, {
+        maxTokens: 1200,
+        temperature: 0.1,
+      });
 
-    const review = JSON.parse(cleaned);
+      review = extractJson(rawAnswer);
+    } catch (parseError) {
+      /*
+       * Retry once with a stricter prompt so a malformed reply does not
+       * throw away the whole wait.
+       */
+      console.warn('REVIEW RETRY:', parseError?.message || parseError);
+
+      const retryPrompt = `${prompt}
+
+Respond with the JSON object only. The first character must be { and the last must be }.`;
+
+      const retryAnswer = await askNvidia(retryPrompt, {
+        maxTokens: 1600,
+        temperature: 0,
+      });
+
+      review = extractJson(retryAnswer);
+    }
+
+    console.log(`[review-answer] ${Date.now() - startedAt}ms`);
 
     res.json({
       review,
     });
   } catch (error) {
-    console.error('REVIEW ANSWER ERROR:', error);
+    console.error('REVIEW ANSWER ERROR:', error?.message || error);
 
     res.status(500).json({
       error: error?.message || 'Failed to review answer',
     });
+  }
+});
+
+/* =================================
+   STREAMING ROUTES
+================================= */
+
+app.post('/generate-question-stream', async (req, res) => {
+  const startedAt = Date.now();
+
+  const { category, difficulty, customTopic } = req.body || {};
+
+  openStream(res);
+
+  try {
+    const prompt = questionPrompt({ category, difficulty, customTopic });
+
+    await askNvidiaStream(
+      prompt,
+      { maxTokens: 400, temperature: 0.3 },
+      text => writeEvent(res, { text }),
+    );
+
+    console.log(`[generate-question-stream] ${Date.now() - startedAt}ms`);
+
+    writeEvent(res, { done: true });
+  } catch (error) {
+    console.error('GENERATE QUESTION STREAM ERROR:', error?.message || error);
+
+    writeEvent(res, {
+      error: error?.message || 'Failed to generate question',
+    });
+  } finally {
+    res.end();
+  }
+});
+
+app.post('/generate-correct-answer-stream', async (req, res) => {
+  const startedAt = Date.now();
+
+  const { category, difficulty, customTopic, question } = req.body || {};
+
+  if (!question || !question.trim()) {
+    return res.status(400).json({
+      error: 'Question is required',
+    });
+  }
+
+  const cacheKey = answerCacheKey({
+    question,
+    category,
+    difficulty,
+    customTopic,
+  });
+
+  openStream(res);
+
+  /*
+   * The answer is often already generated in the background, so
+   * this is usually one instant chunk instead of a long wait.
+   */
+  const cached = readCache(cacheKey);
+
+  if (cached) {
+    writeEvent(res, { text: cached });
+    writeEvent(res, { done: true });
+    res.end();
+
+    console.log(
+      `[generate-correct-answer-stream] cache hit ${Date.now() - startedAt}ms`,
+    );
+
+    return;
+  }
+
+  try {
+    const prompt = correctAnswerPrompt({
+      category,
+      difficulty,
+      customTopic,
+      question,
+    });
+
+    const answer = await askNvidiaStream(
+      prompt,
+      { maxTokens: 900 },
+      text => writeEvent(res, { text }),
+    );
+
+    const trimmed = answer.trim();
+
+    if (trimmed) {
+      writeCache(cacheKey, trimmed);
+    }
+
+    console.log(`[generate-correct-answer-stream] ${Date.now() - startedAt}ms`);
+
+    writeEvent(res, { done: true });
+  } catch (error) {
+    console.error('CORRECT ANSWER STREAM ERROR:', error?.message || error);
+
+    writeEvent(res, {
+      error: error?.message || 'Failed to generate correct answer',
+    });
+  } finally {
+    res.end();
+  }
+});
+
+app.post('/review-answer-stream', async (req, res) => {
+  const startedAt = Date.now();
+
+  const {
+    category,
+    difficulty,
+    customTopic,
+    question,
+    candidateAnswer,
+    correctAnswer,
+  } = req.body || {};
+
+  if (!question || !candidateAnswer) {
+    return res.status(400).json({
+      error: 'Question and candidate answer are required',
+    });
+  }
+
+  openStream(res);
+
+  try {
+    const prompt = reviewLinesPrompt({
+      category,
+      difficulty,
+      customTopic,
+      question,
+      candidateAnswer,
+      correctAnswer,
+    });
+
+    await askNvidiaStream(
+      prompt,
+      { maxTokens: 1000, temperature: 0.1 },
+      text => writeEvent(res, { text }),
+    );
+
+    console.log(`[review-answer-stream] ${Date.now() - startedAt}ms`);
+
+    writeEvent(res, { done: true });
+  } catch (error) {
+    console.error('REVIEW STREAM ERROR:', error?.message || error);
+
+    writeEvent(res, {
+      error: error?.message || 'Failed to review answer',
+    });
+  } finally {
+    res.end();
   }
 });
 
