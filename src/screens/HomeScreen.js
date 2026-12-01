@@ -8,6 +8,7 @@ import {
   Platform,
   Animated,
   Easing,
+  useWindowDimensions,
 } from 'react-native';
 
 import { warmUp } from '../api';
@@ -59,6 +60,14 @@ export default function HomeScreen({ navigation }) {
   const [selectedCategory, setSelectedCategory] = useState('');
   const [selectedDifficulty, setSelectedDifficulty] = useState('');
   const [customTopic, setCustomTopic] = useState('');
+
+  /*
+   * Phones get tighter gutters, a smaller heading and category chips
+   * that fill their row, so nothing looks pinched at ~390px wide.
+   */
+  const { width } = useWindowDimensions();
+
+  const compact = width <= 420;
 
   const isCustomCategory = selectedCategory === 'Other / Custom';
 
@@ -154,6 +163,7 @@ export default function HomeScreen({ navigation }) {
         <Animated.View
           style={[
             styles.container,
+            compact && styles.containerCompact,
             {
               opacity: reveal,
               transform: [
@@ -171,9 +181,11 @@ export default function HomeScreen({ navigation }) {
               HEADER
           ================================= */}
 
-          <Text style={styles.title}>AI Interview</Text>
+          <Text style={[styles.title, compact && styles.titleCompact]}>
+            AI Interview
+          </Text>
 
-          <Text style={styles.subtitle}>
+          <Text style={[styles.subtitle, compact && styles.subtitleCompact]}>
             Practice technical interviews with AI. Choose your category and
             difficulty, or search for any custom topic.
           </Text>
@@ -193,6 +205,7 @@ export default function HomeScreen({ navigation }) {
                   key={category}
                   style={[
                     styles.categoryButton,
+                    compact && styles.categoryButtonCompact,
                     selected && styles.categoryButtonSelected,
                   ]}
                   onPress={() => selectCategory(category)}
@@ -420,6 +433,11 @@ const styles = StyleSheet.create({
     paddingTop: 55,
   },
 
+  containerCompact: {
+    paddingHorizontal: 18,
+    paddingTop: 36,
+  },
+
   /* ================================
      HEADER
   ================================= */
@@ -434,12 +452,23 @@ const styles = StyleSheet.create({
     ...gradientText(gradients.hero),
   },
 
+  titleCompact: {
+    fontSize: 36,
+    letterSpacing: -0.9,
+  },
+
   subtitle: {
     fontSize: 18,
     lineHeight: 29,
     color: '#55657d',
     marginBottom: 48,
     maxWidth: 760,
+  },
+
+  subtitleCompact: {
+    fontSize: 16,
+    lineHeight: 26,
+    marginBottom: 34,
   },
 
   /* ================================
@@ -485,6 +514,13 @@ const styles = StyleSheet.create({
 
     ...gradientSurface(gradients.brand),
     ...webOnly({ boxShadow: shadows.glow }),
+  },
+
+  /* Grow to fill the row on phones so the grid has no ragged gaps. */
+  categoryButtonCompact: {
+    flexGrow: 1,
+    paddingHorizontal: 18,
+    minHeight: 60,
   },
 
   categoryButtonText: {

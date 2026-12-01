@@ -8,6 +8,7 @@ import {
   StyleSheet,
   ScrollView,
   Platform,
+  useWindowDimensions,
 } from 'react-native';
 
 /* =========================================================
@@ -138,6 +139,11 @@ export default function InterviewScreen({ route, navigation }) {
   const [isSpeaking, setIsSpeaking] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [speechSupported, setSpeechSupported] = useState(false);
+
+  /* Tighter gutters on phones so the cards keep room to breathe. */
+  const { width } = useWindowDimensions();
+
+  const compact = width <= 420;
 
   /* =======================================================
      REFS
@@ -624,7 +630,7 @@ export default function InterviewScreen({ route, navigation }) {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={true}
       >
-        <View style={styles.container}>
+        <View style={[styles.container, compact && styles.containerCompact]}>
           {/* TITLE */}
 
           <Text style={styles.title}>{category} Interview</Text>
@@ -876,6 +882,11 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
     paddingHorizontal: 25,
     paddingTop: 35,
+  },
+
+  containerCompact: {
+    paddingHorizontal: 18,
+    paddingTop: 22,
   },
 
   title: {

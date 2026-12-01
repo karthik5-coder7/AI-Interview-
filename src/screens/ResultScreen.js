@@ -8,6 +8,7 @@ import {
   Animated,
   StyleSheet,
   Platform,
+  useWindowDimensions,
 } from 'react-native';
 
 import { API_URL, streamNdjson } from '../api';
@@ -160,6 +161,11 @@ export default function ResultScreen({ route, navigation }) {
   const [streaming, setStreaming] = useState(false);
   const [review, setReview] = useState(null);
   const [error, setError] = useState('');
+
+  /* Tighter gutters on phones so the cards keep room to breathe. */
+  const { width } = useWindowDimensions();
+
+  const compact = width <= 420;
 
   // ==========================================================
   // ANIMATION VALUES
@@ -817,12 +823,14 @@ export default function ResultScreen({ route, navigation }) {
 
       {Platform.OS === 'web' ? (
         <View style={styles.webScroll}>
-          <View style={styles.content}>{resultContent}</View>
+          <View style={[styles.content, compact && styles.contentCompact]}>
+            {resultContent}
+          </View>
         </View>
       ) : (
         <ScrollView
           style={styles.scroll}
-          contentContainerStyle={styles.content}
+          contentContainerStyle={[styles.content, compact && styles.contentCompact]}
           showsVerticalScrollIndicator
         >
           {resultContent}
@@ -950,6 +958,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingTop: 24,
     paddingBottom: 40,
+  },
+
+  contentCompact: {
+    paddingHorizontal: 14,
+    paddingTop: 16,
   },
 
   // ==========================================================
