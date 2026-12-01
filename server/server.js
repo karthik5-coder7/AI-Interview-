@@ -354,13 +354,20 @@ async function askNvidiaStream(prompt, options, onDelta) {
  * How long we wait for the AI before giving up.
  * Without this a stalled request can hang for a very long time.
  */
-const AI_TIMEOUT_MS = Number(process.env.AI_TIMEOUT_MS) || 45000;
+const AI_TIMEOUT_MS = Number(process.env.AI_TIMEOUT_MS) || 90000;
 
 /*
  * Streaming replies take longer than a single blocking reply because
  * the model writes the whole answer out, so they get their own limit.
  */
-const AI_STREAM_TIMEOUT_MS = Number(process.env.AI_STREAM_TIMEOUT_MS) || 60000;
+const AI_STREAM_TIMEOUT_MS = Number(process.env.AI_STREAM_TIMEOUT_MS) || 150000;
+
+/*
+ * Some NIM deployments are thinking models: they can spend the whole token
+ * budget on a hidden reasoning channel and return an empty answer. Ask them
+ * not to, so the budget goes on the answer itself.
+ */
+const NO_THINKING = { enable_thinking: false };
 
 /* =================================
    SMALL IN-MEMORY CACHE
@@ -455,12 +462,31 @@ async function callNvidia(model, prompt, options = {}) {
 
         temperature,
         max_tokens: maxTokens,
+
+        ...(options.skipThoughtKwargs
+          ? {}
+          : { chat_template_kwargs: NO_THINKING }),
       }),
     });
 
     const data = await response.json();
 
     if (!response.ok) {
+      /*
+       * Not every deployment accepts the thinking hint. Drop it and try
+       * again rather than failing a request that would otherwise work.
+       */
+      if (
+        response.status === 400 &&
+        !options.skipThoughtKwargs &&
+        /chat_template|unknown|unexpected/i.test(JSON.stringify(data || ''))
+      ) {
+        return callNvidia(model, prompt, {
+          ...options,
+          skipThoughtKwargs: true,
+        });
+      }
+
       console.error('NVIDIA API error:', JSON.stringify(data, null, 2));
 
       const apiError = new Error(
@@ -475,7 +501,13 @@ async function callNvidia(model, prompt, options = {}) {
       throw apiError;
     }
 
-    const answer = data?.choices?.[0]?.message?.content;
+    const message = data?.choices?.[0]?.message;
+
+    /*
+     * Fall back to the reasoning channel: a model that only filled that one
+     * still produced usable text, which is better than failing outright.
+     */
+    const answer = message?.content || message?.reasoning_content;
 
     /*
      * The model is a reasoning model. When the budget is too small it
@@ -483,7 +515,7 @@ async function callNvidia(model, prompt, options = {}) {
      * Retry once with more room instead of failing the request.
      */
     if (!answer || !answer.trim()) {
-      if (maxTokens < 2000) {
+      if (maxTokens < 4000) {
         return callNvidia(model, prompt, {
           ...options,
           maxTokens: maxTokens * 2,
@@ -717,11 +749,28 @@ async function callNvidiaStream(model, prompt, options, onDelta) {
         temperature,
         max_tokens: maxTokens,
         stream: true,
+
+        ...(options.skipThoughtKwargs
+          ? {}
+          : { chat_template_kwargs: NO_THINKING }),
       }),
     });
 
     if (!response.ok || !response.body) {
       const data = await response.json().catch(() => null);
+
+      if (
+        response.status === 400 &&
+        !options.skipThoughtKwargs &&
+        /chat_template|unknown|unexpected/i.test(JSON.stringify(data || ''))
+      ) {
+        return callNvidiaStream(
+          model,
+          prompt,
+          { ...options, skipThoughtKwargs: true },
+          onDelta,
+        );
+      }
 
       throw new Error(
         data?.error?.message ||
@@ -761,7 +810,9 @@ async function callNvidiaStream(model, prompt, options, onDelta) {
           continue;
         }
 
-        const delta = parsed?.choices?.[0]?.delta?.content;
+        const choiceDelta = parsed?.choices?.[0]?.delta;
+
+        const delta = choiceDelta?.content || choiceDelta?.reasoning_content;
 
         if (delta) {
           full += delta;
@@ -844,7 +895,7 @@ app.post('/generate-question', async (req, res) => {
      * A question is short, so a small budget finishes much faster
      * than the generic 1200 used before.
      */
-    const question = await askNvidia(prompt, { maxTokens: 400 });
+    const question = await askNvidia(prompt, { maxTokens: 1200 });
 
     console.log(`[generate-question] ${Date.now() - startedAt}ms`);
 
@@ -899,7 +950,7 @@ app.post('/generate-correct-answer', async (req, res) => {
     });
 
     const answer = await dedupe(cacheKey, () =>
-      askNvidia(prompt, { maxTokens: 900 }),
+      askNvidia(prompt, { maxTokens: 2000 }),
     );
 
     const trimmed = answer.trim();
@@ -993,7 +1044,7 @@ Rules:
 
     try {
       const rawAnswer = await askNvidia(prompt, {
-        maxTokens: 1200,
+        maxTokens: 2400,
         temperature: 0.1,
       });
 
@@ -1047,7 +1098,7 @@ app.post('/generate-question-stream', async (req, res) => {
 
     await askNvidiaStream(
       prompt,
-      { maxTokens: 400, temperature: 0.3 },
+      { maxTokens: 1200, temperature: 0.3 },
       text => writeEvent(res, { text }),
     );
 
@@ -1113,7 +1164,7 @@ app.post('/generate-correct-answer-stream', async (req, res) => {
 
     const answer = await askNvidiaStream(
       prompt,
-      { maxTokens: 900 },
+      { maxTokens: 2000 },
       text => writeEvent(res, { text }),
     );
 
@@ -1169,7 +1220,7 @@ app.post('/review-answer-stream', async (req, res) => {
 
     await askNvidiaStream(
       prompt,
-      { maxTokens: 1000, temperature: 0.1 },
+      { maxTokens: 2400, temperature: 0.1 },
       text => writeEvent(res, { text }),
     );
 
