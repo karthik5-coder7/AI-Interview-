@@ -135,11 +135,89 @@ function modelScore(id) {
     score += 20;
   }
 
-  if (lower.includes('code')) {
-    score += 5;
+  /*
+   * Prefer models built for low latency, and push reasoning models down:
+   * they answer slowly and can spend the whole budget thinking, returning
+   * no answer at all.
+   */
+  if (/(flash|lightning|nano|mini|small|turbo|instant|air)/.test(lower)) {
+    score += 30;
+  }
+
+  if (lower.includes('reasoning')) {
+    score -= 60;
+  }
+
+  if (lower.includes('code') && !lower.includes('instruct')) {
+    score -= 10;
   }
 
   return score;
+}
+
+/*
+ * MODEL PROBE
+ *
+ * Being listed by the API is not a promise that a model works: some answer
+ * slowly, some return an empty message. Probing means the app serves from a
+ * model that has actually replied, instead of failing on every request.
+ */
+
+const PROBE_TIMEOUT_MS = Number(process.env.AI_PROBE_TIMEOUT_MS) || 8000;
+
+const PROBE_CANDIDATES = 4;
+
+async function probeModel(model) {
+  const controller = new AbortController();
+
+  const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(NVIDIA_URL, {
+      method: 'POST',
+      signal: controller.signal,
+
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${process.env.NVIDIA_API_KEY}`,
+      },
+
+      body: JSON.stringify({
+        model,
+        messages: [{ role: 'user', content: 'Reply with the single word OK.' }],
+        temperature: 0,
+        max_tokens: 24,
+      }),
+    });
+
+    if (!response.ok) {
+      return false;
+    }
+
+    const data = await response.json().catch(() => null);
+
+    const content = data?.choices?.[0]?.message?.content;
+
+    return typeof content === 'string' && content.trim().length > 0;
+  } catch (error) {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function pickWorkingModel(ordered) {
+  for (const model of ordered.slice(0, PROBE_CANDIDATES)) {
+    if (await probeModel(model)) {
+      console.log(`[models] probe ok: ${model}`);
+
+      return model;
+    }
+
+    console.warn(`[models] probe failed: ${model}`);
+  }
+
+  return ordered[0];
 }
 
 let modelState = null;
@@ -164,7 +242,8 @@ function isModelUnavailable(error) {
     message.includes('not found') ||
     message.includes('unknown model') ||
     message.includes('invalid model') ||
-    message.includes('does not exist')
+    message.includes('does not exist') ||
+    message.includes('returned no answer')
   );
 }
 
@@ -205,11 +284,11 @@ async function resolveModels() {
       throw new Error('No chat model is available for this key.');
     }
 
-    modelState = { active: ordered[0], list: ordered };
+    const active = await pickWorkingModel(ordered);
 
-    console.log(
-      `[models] using ${modelState.active} (${ordered.length} available)`,
-    );
+    modelState = { active, list: ordered };
+
+    console.log(`[models] using ${active} (${ordered.length} available)`);
   } catch (error) {
     console.error('[models] discovery failed:', error?.message || error);
 
@@ -275,7 +354,7 @@ async function askNvidiaStream(prompt, options, onDelta) {
  * How long we wait for the AI before giving up.
  * Without this a stalled request can hang for a very long time.
  */
-const AI_TIMEOUT_MS = Number(process.env.AI_TIMEOUT_MS) || 25000;
+const AI_TIMEOUT_MS = Number(process.env.AI_TIMEOUT_MS) || 45000;
 
 /*
  * Streaming replies take longer than a single blocking reply because
